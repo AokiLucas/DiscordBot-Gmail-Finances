@@ -1,0 +1,364 @@
+require("dotenv").config();
+
+const {
+  Client,
+  GatewayIntentBits,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  MessageFlags,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+  StringSelectMenuBuilder,
+  StringSelectMenuOptionBuilder,
+} = require("discord.js");
+
+const axios = require("axios");
+
+const TAGS = [
+  "Personal",
+  "Sabrina",
+  "Couple",
+  "Bills",
+  "Groceries",
+  "Vending Machine",
+  "Withdraw",
+  "Others",
+];
+
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
+  ],
+});
+
+const SCRIPT_URL = process.env.SCRIPT_URL;
+
+client.on("messageCreate", async (msg) => {
+  if (msg.author.bot) return;
+  if (msg.content !== "!sync") return;
+
+  try {
+    const res = await axios.get(`${SCRIPT_URL}?action=list`);
+
+    console.log("RAW DATA:", res.data);
+
+    let transactions = res.data;
+
+    if (typeof transactions === "string") {
+      transactions = JSON.parse(transactions);
+    }
+
+    if (!Array.isArray(transactions)) {
+      return msg.reply("❌ Apps Script did not return a valid list");
+    }
+
+    if (!transactions.length) {
+      return msg.reply("✅ No pending transactions");
+    }
+
+    for (const tx of transactions) {
+      const rows = buildTransactionButtons(tx.id);
+
+      await msg.channel.send({
+        content:
+          `🆕 Transaction\n` +
+          `🆔 ${tx.id}\n` +
+          `🏪 ${tx.name}\n` +
+          `💴 ¥${tx.amount}\n` +
+          `🏷️ ${tx.tag || "❌ Unknown"}\n` +
+          `📌 Status: Pending`,
+        components: rows,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    }
+  } catch (err) {
+    console.error(err);
+    msg.reply("❌ Failed to fetch transactions");
+  }
+});
+
+function buildTransactionButtons(id) {
+  const mainRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`approve_${id}`)
+      .setLabel("Approve")
+      .setStyle(ButtonStyle.Success),
+
+    new ButtonBuilder()
+      .setCustomId(`reject_${id}`)
+      .setLabel("Reject")
+      .setStyle(ButtonStyle.Danger),
+  );
+
+  const tagButtons = TAGS.map((tag) =>
+    new ButtonBuilder()
+      .setCustomId(`tag_${tag}_${id}`)
+      .setLabel(tag)
+      .setStyle(ButtonStyle.Primary),
+  );
+
+  const tagRows = [];
+
+  for (let i = 0; i < tagButtons.length; i += 5) {
+    tagRows.push(
+      new ActionRowBuilder().addComponents(tagButtons.slice(i, i + 5)),
+    );
+  }
+
+  return [mainRow, ...tagRows];
+}
+
+client.on("interactionCreate", async (interaction) => {
+  try {
+    // 1. Unknown merchant "Teach Merchant" button
+    if (interaction.isButton() && interaction.customId.startsWith("teach|")) {
+      const [, id, encodedMerchantName] = interaction.customId.split("|");
+      const merchantName = decodeURIComponent(encodedMerchantName);
+
+      const modal = new ModalBuilder()
+        .setCustomId(`merchantname|${id}|${encodeURIComponent(merchantName)}`)
+        .setTitle("Clean Merchant Name");
+
+      const nameInput = new TextInputBuilder()
+        .setCustomId("cleanName")
+        .setLabel("Clean merchant name")
+        .setStyle(TextInputStyle.Short)
+        .setValue(cleanMerchantName(merchantName))
+        .setRequired(true);
+
+      modal.addComponents(new ActionRowBuilder().addComponents(nameInput));
+
+      await interaction.showModal(modal);
+      return;
+    }
+
+    // 2. Clean name modal submit
+    if (
+      interaction.isModalSubmit() &&
+      interaction.customId.startsWith("merchantname|")
+    ) {
+      const [, id, encodedMerchantName] = interaction.customId.split("|");
+      const cleanName = interaction.fields.getTextInputValue("cleanName");
+
+      const tagMenu = new StringSelectMenuBuilder()
+        .setCustomId(`merchanttag|${id}|${encodeURIComponent(cleanName)}`)
+        .setPlaceholder("Select a tag")
+        .addOptions(
+          TAGS.map((tag) =>
+            new StringSelectMenuOptionBuilder().setLabel(tag).setValue(tag),
+          ),
+        );
+
+      await interaction.reply({
+        content: `🏪 Clean name: **${cleanName}**\nChoose a tag:`,
+        components: [new ActionRowBuilder().addComponents(tagMenu)],
+        flags: MessageFlags.Ephemeral,
+      });
+
+      return;
+    }
+
+    // 3. Tag dropdown selection
+    if (
+      interaction.isStringSelectMenu() &&
+      interaction.customId.startsWith("merchanttag|")
+    ) {
+      await interaction.deferReply({
+        flags: MessageFlags.Ephemeral,
+      });
+
+      const [, id, encodedCleanName] = interaction.customId.split("|");
+      const cleanName = decodeURIComponent(encodedCleanName);
+      const tag = interaction.values[0];
+
+      const url =
+        `${SCRIPT_URL}?action=newmerchant` +
+        `&id=${encodeURIComponent(id)}` +
+        `&name=${encodeURIComponent(cleanName)}` +
+        `&tag=${encodeURIComponent(tag)}`;
+
+      const res = await axios.get(url);
+
+      await interaction.editReply({
+        content: res.data,
+      });
+
+      return;
+    }
+
+    // 4. Normal transaction buttons
+    if (!interaction.isButton()) return;
+
+    await interaction.deferReply({
+      flags: MessageFlags.Ephemeral,
+    });
+
+    const parts = interaction.customId.split("_");
+    const action = parts[0];
+
+    let id;
+    let value;
+
+    if (action === "tag") {
+      value = parts.slice(1, -1).join(" ");
+      id = parts[parts.length - 1];
+    } else {
+      id = parts[1];
+    }
+
+    let url = `${SCRIPT_URL}?action=${action}&id=${encodeURIComponent(id)}`;
+
+    if (action === "tag") {
+      url += `&value=${encodeURIComponent(value)}`;
+    }
+
+    const res = await axios.get(url);
+
+    setTimeout(async () => {
+      try {
+        await interaction.message.delete();
+      } catch {}
+    }, 1000);
+
+    await interaction.editReply({
+      content: res.data,
+    });
+  } catch (err) {
+    console.error(err);
+
+    try {
+      if (interaction.deferred || interaction.replied) {
+        await interaction.editReply({
+          content: "❌ error processing interaction",
+        });
+      } else {
+        await interaction.reply({
+          content: "❌ error processing interaction",
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+    } catch (replyErr) {
+      console.error("Could not send error reply:", replyErr);
+    }
+  }
+});
+
+async function syncPendingTransactions(channel) {
+  try {
+    const res = await axios.get(`${SCRIPT_URL}?action=list`);
+
+    let transactions = res.data;
+
+    if (typeof transactions === "string") {
+      transactions = JSON.parse(transactions);
+    }
+
+    if (!Array.isArray(transactions) || transactions.length === 0) {
+      return;
+    }
+
+    for (const tx of transactions) {
+      const rows = buildTransactionButtons(tx.id);
+
+      await channel.send({
+        content:
+          `🆕 Transaction\n` +
+          `🆔 ${tx.id}\n` +
+          `🏪 ${tx.name}\n` +
+          `💴 ¥${tx.amount}\n` +
+          `🏷️ ${tx.tag || "❌ Unknown"}`,
+        components: rows,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    }
+  } catch (err) {
+    console.error("Auto sync failed:", err);
+  }
+}
+
+const debitCardChannel = process.env.DEBIT_CARD_CHANNEL_ID;
+
+client.once("clientReady", async () => {
+  console.log(`Logged in as ${client.user.tag}`);
+
+  const channel = await client.channels.fetch(debitCardChannel);
+
+  // run once when bot starts
+  await syncPendingTransactions(channel);
+
+  // then run every 10 minutes
+  setInterval(
+    () => {
+      syncPendingTransactions(channel);
+    },
+    10 * 60 * 1000,
+  );
+});
+
+function buildUnknownMerchantButtons(id, merchantName) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`teach|${id}|${encodeURIComponent(merchantName)}`)
+      .setLabel("Teach Merchant")
+      .setStyle(ButtonStyle.Primary),
+  );
+}
+
+async function syncUnknownMerchants(channel) {
+  try {
+    const res = await axios.get(`${SCRIPT_URL}?action=unknown_list`);
+    let data = res.data;
+
+    if (typeof data === "string") {
+      data = JSON.parse(data);
+    }
+
+    if (!Array.isArray(data) || data.length === 0) return;
+
+    for (const u of data) {
+      await channel.send({
+        content:
+          `🚨 **Unknown Merchant**\n\n` +
+          `🆔 \`${u.id}\`\n` +
+          `🏪 **${u.name}**\n\n`,
+        components: [buildUnknownMerchantButtons(u.id, u.name)],
+      });
+
+      await new Promise((r) => setTimeout(r, 800));
+    }
+  } catch (err) {
+    console.error("Unknown sync failed:", err);
+  }
+}
+
+const UNKNOWN_CHANNEL_ID = process.env.UNKNOWN_CHANNEL_ID;
+
+function cleanMerchantName(name) {
+  return String(name)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+client.once("clientReady", async () => {
+  const unknownChannel = await client.channels.fetch(UNKNOWN_CHANNEL_ID);
+
+  await syncUnknownMerchants(unknownChannel);
+
+  setInterval(
+    () => {
+      syncUnknownMerchants(unknownChannel);
+    },
+    5 * 60 * 1000,
+  );
+});
+
+client.login(process.env.BOT_TOKEN);
