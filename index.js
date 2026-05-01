@@ -15,6 +15,7 @@ const {
 } = require("discord.js");
 
 const axios = require("axios");
+const SYNC_INTERVAL_MS = 5 * 60 * 1000;
 
 const TAGS = [
   "Personal",
@@ -69,6 +70,7 @@ client.on("messageCreate", async (msg) => {
           `🆔 ${tx.id}\n` +
           `🏪 ${tx.name}\n` +
           `💴 ¥${tx.amount}\n` +
+          `🕒 ${formatDateTime(tx.date)}\n` +
           `🏷️ ${tx.tag || "❌ Unknown"}\n` +
           `📌 Status: Pending`,
         components: rows,
@@ -115,6 +117,33 @@ function buildTransactionButtons(id) {
 
 client.on("interactionCreate", async (interaction) => {
   try {
+    if (
+      interaction.isButton() &&
+      interaction.customId.startsWith("rejectunknown|")
+    ) {
+      await interaction.deferReply({
+        flags: MessageFlags.Ephemeral,
+      });
+
+      const [, id] = interaction.customId.split("|");
+
+      const url =
+        `${SCRIPT_URL}?action=reject_unknown` + `&id=${encodeURIComponent(id)}`;
+
+      const res = await axios.get(url);
+
+      setTimeout(async () => {
+        try {
+          await interaction.message.delete();
+        } catch {}
+      }, 1000);
+
+      await interaction.editReply({
+        content: res.data,
+      });
+
+      return;
+    }
     // 1. Unknown merchant "Teach Merchant" button
     if (interaction.isButton() && interaction.customId.startsWith("teach|")) {
       const [, id, encodedMerchantName] = interaction.customId.split("|");
@@ -248,6 +277,19 @@ client.on("interactionCreate", async (interaction) => {
   }
 });
 
+function formatDateTime(dateValue) {
+  const date = new Date(dateValue);
+
+  return date.toLocaleString("en-GB", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 async function syncPendingTransactions(channel) {
   try {
     const res = await axios.get(`${SCRIPT_URL}?action=list`);
@@ -271,6 +313,7 @@ async function syncPendingTransactions(channel) {
           `🆔 ${tx.id}\n` +
           `🏪 ${tx.name}\n` +
           `💴 ¥${tx.amount}\n` +
+          `🕒 ${formatDateTime(tx.date)}\n` +
           `🏷️ ${tx.tag || "❌ Unknown"}`,
         components: rows,
       });
@@ -293,12 +336,9 @@ client.once("clientReady", async () => {
   await syncPendingTransactions(channel);
 
   // then run every 10 minutes
-  setInterval(
-    () => {
-      syncPendingTransactions(channel);
-    },
-    10 * 60 * 1000,
-  );
+  setInterval(() => {
+    syncPendingTransactions(channel);
+  }, SYNC_INTERVAL_MS);
 });
 
 function buildUnknownMerchantButtons(id, merchantName) {
@@ -307,6 +347,11 @@ function buildUnknownMerchantButtons(id, merchantName) {
       .setCustomId(`teach|${id}|${encodeURIComponent(merchantName)}`)
       .setLabel("Teach Merchant")
       .setStyle(ButtonStyle.Primary),
+
+    new ButtonBuilder()
+      .setCustomId(`rejectunknown|${id}`)
+      .setLabel("Reject")
+      .setStyle(ButtonStyle.Danger),
   );
 }
 
@@ -353,12 +398,9 @@ client.once("clientReady", async () => {
 
   await syncUnknownMerchants(unknownChannel);
 
-  setInterval(
-    () => {
-      syncUnknownMerchants(unknownChannel);
-    },
-    5 * 60 * 1000,
-  );
+  setInterval(() => {
+    syncUnknownMerchants(unknownChannel);
+  }, SYNC_INTERVAL_MS);
 });
 
 client.login(process.env.BOT_TOKEN);
