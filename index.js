@@ -146,8 +146,15 @@ client.on("interactionCreate", async (interaction) => {
     }
     // 1. Unknown merchant "Teach Merchant" button
     if (interaction.isButton() && interaction.customId.startsWith("teach|")) {
-      const [, id, encodedMerchantName] = interaction.customId.split("|");
-      const merchantName = decodeURIComponent(encodedMerchantName);
+      const [, id] = interaction.customId.split("|");
+
+      const merchantLine = interaction.message.content
+        .split("\n")
+        .find((line) => line.startsWith("🏪"));
+
+      const merchantName = merchantLine
+        ? merchantLine.replace("🏪", "").replace(/\*\*/g, "").trim()
+        : "";
 
       const modal = new ModalBuilder()
         .setCustomId(`merchantname|${id}`)
@@ -184,22 +191,23 @@ client.on("interactionCreate", async (interaction) => {
         );
 
       await interaction.reply({
-        content: `🏪 Clean name: **${cleanName}**\nChoose a tag:`,
+        content:
+          `✅ Clean name saved:\n` +
+          `> **${cleanName}**\n\n` +
+          `Now choose the tag below:`,
         components: [new ActionRowBuilder().addComponents(tagMenu)],
         flags: MessageFlags.Ephemeral,
       });
-
       return;
     }
 
+    // 3. Tag dropdown selection
     // 3. Tag dropdown selection
     if (
       interaction.isStringSelectMenu() &&
       interaction.customId.startsWith("merchanttag|")
     ) {
-      await interaction.deferReply({
-        flags: MessageFlags.Ephemeral,
-      });
+      await interaction.deferUpdate();
 
       const [, id, encodedCleanName] = interaction.customId.split("|");
       const cleanName = decodeURIComponent(encodedCleanName);
@@ -211,11 +219,35 @@ client.on("interactionCreate", async (interaction) => {
         `&name=${encodeURIComponent(cleanName)}` +
         `&tag=${encodeURIComponent(tag)}`;
 
-      const res = await axios.get(url);
+      await axios.get(url);
 
+      // Update the ephemeral dropdown message
       await interaction.editReply({
-        content: res.data,
+        content:
+          `✅ Merchant registered\n` +
+          `🏪 **${cleanName}**\n` +
+          `🏷️ **${tag}**`,
+        components: [],
       });
+
+      // Delete original public unknown merchant message
+      try {
+        const channel = await client.channels.fetch(UNKNOWN_CHANNEL_ID);
+        const messages = await channel.messages.fetch({ limit: 20 });
+
+        const originalMessage = messages.find((m) =>
+          m.content.includes(`🆔 \`${id}\``),
+        );
+
+        if (originalMessage) {
+          await originalMessage.delete();
+        }
+      } catch (err) {
+        console.error(
+          "Could not delete original unknown merchant message:",
+          err,
+        );
+      }
 
       return;
     }
@@ -292,6 +324,7 @@ function formatDateTime(dateValue) {
 
 async function syncPendingTransactions(channel) {
   try {
+    await clearOldBotMessages(channel);
     const res = await axios.get(`${SCRIPT_URL}?action=list`);
 
     let transactions = res.data;
@@ -341,7 +374,7 @@ client.once("clientReady", async () => {
   }, SYNC_INTERVAL_MS);
 });
 
-function buildUnknownMerchantButtons(id, merchantName) {
+function buildUnknownMerchantButtons(id) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`teach|${id}`)
@@ -357,6 +390,7 @@ function buildUnknownMerchantButtons(id, merchantName) {
 
 async function syncUnknownMerchants(channel) {
   try {
+    await clearOldBotMessages(channel);
     const res = await axios.get(`${SCRIPT_URL}?action=unknown_list`);
     let data = res.data;
 
@@ -372,7 +406,7 @@ async function syncUnknownMerchants(channel) {
           `🚨 **Unknown Merchant**\n\n` +
           `🆔 \`${u.id}\`\n` +
           `🏪 **${u.name}**\n\n`,
-        components: [buildUnknownMerchantButtons(u.id, u.name)],
+        components: [buildUnknownMerchantButtons(u.id)],
       });
 
       await new Promise((r) => setTimeout(r, 800));
@@ -402,5 +436,20 @@ client.once("clientReady", async () => {
     syncUnknownMerchants(unknownChannel);
   }, SYNC_INTERVAL_MS);
 });
+
+async function clearOldBotMessages(channel, limit = 50) {
+  try {
+    const messages = await channel.messages.fetch({ limit });
+
+    const botMessages = messages.filter((m) => m.author.id === client.user.id);
+
+    for (const msg of botMessages.values()) {
+      await msg.delete().catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  } catch (err) {
+    console.error("Could not clear old bot messages:", err);
+  }
+}
 
 client.login(process.env.BOT_TOKEN);
