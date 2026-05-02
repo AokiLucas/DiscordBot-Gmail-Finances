@@ -150,7 +150,7 @@ client.on("interactionCreate", async (interaction) => {
       const merchantName = decodeURIComponent(encodedMerchantName);
 
       const modal = new ModalBuilder()
-        .setCustomId(`merchantname|${id}|${encodeURIComponent(merchantName)}`)
+        .setCustomId(`merchantname|${id}`)
         .setTitle("Clean Merchant Name");
 
       const nameInput = new TextInputBuilder()
@@ -344,7 +344,7 @@ client.once("clientReady", async () => {
 function buildUnknownMerchantButtons(id, merchantName) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`teach|${id}|${encodeURIComponent(merchantName)}`)
+      .setCustomId(`teach|${id}`)
       .setLabel("Teach Merchant")
       .setStyle(ButtonStyle.Primary),
 
