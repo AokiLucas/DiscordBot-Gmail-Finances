@@ -37,13 +37,15 @@ const client = new Client({
 });
 
 const SCRIPT_URL = process.env.SCRIPT_URL;
+const API_TOKEN = process.env.API_TOKEN || '';
+const withToken = (url) => API_TOKEN ? `${url}&token=${encodeURIComponent(API_TOKEN)}` : url;
 
 client.on("messageCreate", async (msg) => {
   if (msg.author.bot) return;
   if (msg.content !== "!sync") return;
 
   try {
-    const res = await axios.get(`${SCRIPT_URL}?action=list`);
+    const res = await axios.get(withToken(`${SCRIPT_URL}?action=list`));
 
     console.log("RAW DATA:", res.data);
 
@@ -130,7 +132,7 @@ client.on("interactionCreate", async (interaction) => {
       const url =
         `${SCRIPT_URL}?action=reject_unknown` + `&id=${encodeURIComponent(id)}`;
 
-      const res = await axios.get(url);
+      const res = await axios.get(withToken(url));
 
       setTimeout(async () => {
         try {
@@ -219,7 +221,7 @@ client.on("interactionCreate", async (interaction) => {
         `&name=${encodeURIComponent(cleanName)}` +
         `&tag=${encodeURIComponent(tag)}`;
 
-      await axios.get(url);
+      await axios.get(withToken(url));
 
       // Update the ephemeral dropdown message
       await interaction.editReply({
@@ -278,7 +280,7 @@ client.on("interactionCreate", async (interaction) => {
       url += `&value=${encodeURIComponent(value)}`;
     }
 
-    const res = await axios.get(url);
+    const res = await axios.get(withToken(url));
 
     setTimeout(async () => {
       try {
@@ -325,7 +327,7 @@ function formatDateTime(dateValue) {
 async function syncPendingTransactions(channel) {
   try {
     await clearOldBotMessages(channel);
-    const res = await axios.get(`${SCRIPT_URL}?action=list`);
+    const res = await axios.get(withToken(`${SCRIPT_URL}?action=list`));
 
     let transactions = res.data;
 
@@ -391,7 +393,7 @@ function buildUnknownMerchantButtons(id) {
 async function syncUnknownMerchants(channel) {
   try {
     await clearOldBotMessages(channel);
-    const res = await axios.get(`${SCRIPT_URL}?action=unknown_list`);
+    const res = await axios.get(withToken(`${SCRIPT_URL}?action=unknown_list`));
     let data = res.data;
 
     if (typeof data === "string") {
